@@ -1,23 +1,37 @@
 #!/usr/bin/env bash
-# Opens a terminal emulator to run grok-sync.sh, picking the first available one.
-# `exec` the terminal so this process *is* the terminal and lives until its window closes; with
-# StartupNotify=true in the .desktop that keeps KDE's startup sequence valid.
+# Opens a terminal emulator to run grok-sync, picking the first available one.
+# When launched from the app menu (KDE sets DESKTOP_STARTUP_ID / XDG_ACTIVATION_TOKEN),
+# we must keep this process alive until the terminal window exists; otherwise KDE ends
+# the startup sequence before the window is mapped and the window opens behind fullscreen apps.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-RUN_CMD="${SCRIPT_DIR}/grok-sync ${*}; echo; read -p 'Done — press Enter to close'"
 
-# Raises the terminal if KWin leaves it behind a maximized app (see launcher-raise/)
-setsid -f "$SCRIPT_DIR/launcher-raise" </dev/null >/dev/null 2>&1 || true
+_from_app_menu() {
+    [[ -n "${DESKTOP_STARTUP_ID:-}" || -n "${XDG_ACTIVATION_TOKEN:-}" ]]
+}
 
-# tilix --new-process: without it, a running tilix (e.g. the HA monitor window) receives the request over
-# D-Bus and creates the window itself, which KWin then won't raise over a fullscreen app.
+# Auto-close countdown when launched from the app menu; wait for Enter otherwise.
+if _from_app_menu; then
+    CLOSE_CMD='echo; for i in 10 9 8 7 6 5 4 3 2 1; do printf "\rClosing in %d s — press Enter to close now... " "$i"; read -t 1 -r && break || true; done; echo'
+else
+    CLOSE_CMD='echo; read -p "Done — press Enter to close"'
+fi
+
+RUN_CMD="${SCRIPT_DIR}/grok-sync ${*}; ${CLOSE_CMD}"
+
+# tilix --new-process: without it, a running tilix (e.g. the HA monitor window) receives the
+# request over D-Bus and creates the window itself, which KWin won't raise over a fullscreen app.
 if command -v tilix &>/dev/null; then
-    exec tilix --new-process -e bash -c "$RUN_CMD"
+    tilix --new-process -e bash -c "$RUN_CMD" &
 elif command -v gnome-terminal &>/dev/null; then
-    exec gnome-terminal -- bash -c "$RUN_CMD"
+    gnome-terminal -- bash -c "$RUN_CMD" &
 elif command -v xterm &>/dev/null; then
-    exec xterm -e bash -c "$RUN_CMD"
+    xterm -e bash -c "$RUN_CMD" &
 else
     exec bash -c "$RUN_CMD"
+fi
+
+if _from_app_menu; then
+    wait $!
 fi
